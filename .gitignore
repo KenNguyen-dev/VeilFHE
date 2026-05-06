@@ -1,0 +1,29 @@
+node_modules/
+.pnpm-store/
+
+# Hardhat
+contracts/artifacts/
+contracts/cache/
+contracts/coverage/
+contracts/types/
+contracts/coverage.json
+contracts/dist/
+contracts/fhevmTemp/
+contracts/deployments/localhost/
+contracts/deployments/hardhat/
+
+# Next.js
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Misc
+.DS_Store
+*.log
+.idea/
+.vscode/

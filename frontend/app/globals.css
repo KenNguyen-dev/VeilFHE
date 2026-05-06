@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 14% 6%;
+    --foreground: 220 16% 96%;
+    --card: 240 12% 9%;
+    --card-foreground: 220 16% 96%;
+    --primary: 168 76% 50%;
+    --primary-foreground: 240 14% 6%;
+    --muted: 240 8% 14%;
+    --muted-foreground: 220 8% 64%;
+    --accent: 270 60% 64%;
+    --accent-foreground: 240 14% 6%;
+    --border: 240 10% 18%;
+    --input: 240 10% 18%;
+    --ring: 168 76% 50%;
+    --radius: 0.75rem;
+    /* Role + state palette */
+    --veil-locked: 220 8% 50%;
+    --veil-unlocked: 168 76% 50%;
+    --veil-auditor: 270 60% 64%;
+    --veil-danger: 0 70% 60%;
+  }
+
+  * {
+    @apply border-border;
+  }
+  html, body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
+  }
+  ::selection { background: hsl(var(--primary) / 0.3); }
+}
+
+/* Subtle grain on the background to anchor the dark theme */
+.veil-grain::before {
+  content: "";
+  position: fixed; inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1200px 600px at 100% -10%, hsl(var(--accent) / 0.10), transparent 70%),
+    radial-gradient(900px 500px at -10% 110%, hsl(var(--primary) / 0.08), transparent 70%);
+  z-index: -1;
+}
+
+.veil-card {
+  @apply rounded-xl border bg-card/60 backdrop-blur-md;
+  box-shadow: 0 1px 0 hsl(var(--border) / 0.6) inset, 0 8px 24px hsl(0 0% 0% / 0.32);
+}
+
+.veil-mono { @apply font-mono text-[0.85em] tracking-tight; }
+
+.handle-pill {
+  @apply inline-flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2 py-1 veil-mono text-muted-foreground;
+}

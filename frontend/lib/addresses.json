@@ -1,0 +1,11 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "contracts": {
+    "CUSD": "0x9d9853F2f299f6D056bC7f15bC94BC213b514dfc",
+    "Payroll": "0xaC4d16678b0F1d1Fd665DdBF13A0D1671274f0eD",
+    "IncomeOracle": "0xEeCa983b621455663Bb3425fF5532D596332d42c"
+  },
+  "auditor": "0x5a11836bbD119D7BCbdfFA4F69Bd93b2804Cda4D",
+  "deployer": "0x5a11836bbD119D7BCbdfFA4F69Bd93b2804Cda4D"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "veilfhe",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VeilFHE — confidential payroll + income proof on the Zama Protocol",
+  "scripts": {
+    "compile": "pnpm --filter contracts compile",
+    "test": "pnpm --filter contracts test",
+    "deploy:sepolia": "pnpm --filter contracts deploy:sepolia",
+    "dev": "pnpm --filter frontend dev",
+    "build": "pnpm -r build"
+  },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  }
+}
