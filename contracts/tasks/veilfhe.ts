@@ -5,12 +5,14 @@ task("veilfhe:status", "Print deployed VeilFHE addresses + employer/auditor stat
     const payrollDeployment = await hre.deployments.get("Payroll");
     const oracleDeployment = await hre.deployments.get("IncomeOracle");
     const cusdDeployment = await hre.deployments.get("CUSD");
+    const lendingPoolDeployment = await hre.deployments.get("LendingPool");
     const Payroll = await hre.ethers.getContractAt("Payroll", payrollDeployment.address);
     console.log({
       network: hre.network.name,
       CUSD: cusdDeployment.address,
       Payroll: payrollDeployment.address,
       IncomeOracle: oracleDeployment.address,
+      LendingPool: lendingPoolDeployment.address,
       employer: await Payroll.employer(),
       auditor: await Payroll.auditor(),
       incomeOracle: await Payroll.incomeOracle(),
@@ -18,6 +20,39 @@ task("veilfhe:status", "Print deployed VeilFHE addresses + employer/auditor stat
     });
   },
 );
+
+task("veilfhe:fund-pool", "Mint cUSD reserve into the LendingPool")
+  .addOptionalParam("amount", "Amount of cUSD to mint", "100000")
+  .setAction(async ({ amount }, hre) => {
+    const cusdDep = await hre.deployments.get("CUSD");
+    const poolDep = await hre.deployments.get("LendingPool");
+    const Cusd = await hre.ethers.getContractAt("CUSD", cusdDep.address);
+    const [signer] = await hre.ethers.getSigners();
+    const enc = await hre.fhevm
+      .createEncryptedInput(cusdDep.address, signer.address)
+      .add64(parseInt(amount, 10))
+      .encrypt();
+    const tx = await Cusd.mint(poolDep.address, enc.handles[0], enc.inputProof);
+    console.log(`mint(${poolDep.address}, ${amount}) tx: ${tx.hash}`);
+    await tx.wait();
+  });
+
+task("veilfhe:fund-payroll", "Mint cUSD reserve into the Payroll contract (covers claim() disbursements)")
+  .addOptionalParam("amount", "Amount of cUSD to mint", "1000000")
+  .setAction(async ({ amount }, hre) => {
+    if ((hre.fhevm as any).initializeCLIApi) await (hre.fhevm as any).initializeCLIApi();
+    const cusdDep = await hre.deployments.get("CUSD");
+    const payrollDep = await hre.deployments.get("Payroll");
+    const Cusd = await hre.ethers.getContractAt("CUSD", cusdDep.address);
+    const [signer] = await hre.ethers.getSigners();
+    const enc = await hre.fhevm
+      .createEncryptedInput(cusdDep.address, signer.address)
+      .add64(parseInt(amount, 10))
+      .encrypt();
+    const tx = await Cusd.mint(payrollDep.address, enc.handles[0], enc.inputProof);
+    console.log(`mint(${payrollDep.address}, ${amount}) tx: ${tx.hash}`);
+    await tx.wait();
+  });
 
 task("veilfhe:add-employee", "Add an employee address")
   .addParam("address", "Employee EOA address")

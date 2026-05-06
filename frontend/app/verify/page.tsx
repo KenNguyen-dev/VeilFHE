@@ -13,6 +13,7 @@ export default function VerifyEntry() {
   const router = useRouter();
   const [employee, setEmployee] = useState("");
   const [threshold, setThreshold] = useState("4000");
+  const [highBound, setHighBound] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const submit = (e: React.FormEvent) => {
@@ -27,7 +28,20 @@ export default function VerifyEntry() {
       setError("Enter a positive threshold");
       return;
     }
-    router.push(`/verify/${employee}/${t}`);
+    if (highBound.trim() === "") {
+      router.push(`/verify/${employee}/${t}`);
+      return;
+    }
+    const hi = Number(highBound);
+    if (!hi || hi <= 0) {
+      setError("Enter a positive high bound or leave it empty");
+      return;
+    }
+    if (hi < t) {
+      setError("High must be ≥ low");
+      return;
+    }
+    router.push(`/verify/${employee}/${t}-${hi}`);
   };
 
   return (
@@ -53,8 +67,11 @@ export default function VerifyEntry() {
             Proof lookup
           </CardTitle>
           <CardDescription>
-            Or open a proof URL directly:{" "}
+            Threshold proof:{" "}
             <span className="font-mono text-foreground">/verify/[employee]/[threshold]</span>
+            <br />
+            Range proof:{" "}
+            <span className="font-mono text-foreground">/verify/[employee]/[low]-[high]</span>
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -70,17 +87,37 @@ export default function VerifyEntry() {
                 autoFocus
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="threshold">Threshold (USD)</Label>
-              <Input
-                id="threshold"
-                type="number"
-                placeholder="4000"
-                value={threshold}
-                onChange={(e) => setThreshold(e.target.value)}
-                className="font-mono"
-                min={1}
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="threshold">Threshold (USD)</Label>
+                <Input
+                  id="threshold"
+                  type="number"
+                  placeholder="4000"
+                  value={threshold}
+                  onChange={(e) => setThreshold(e.target.value)}
+                  className="font-mono"
+                  min={1}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="highBound">
+                  To <span className="text-muted-foreground">(optional, range)</span>
+                </Label>
+                <Input
+                  id="highBound"
+                  type="number"
+                  placeholder="—"
+                  value={highBound}
+                  onChange={(e) => setHighBound(e.target.value)}
+                  className="font-mono"
+                  min={1}
+                />
+              </div>
+              <p className="col-span-2 -mt-1 text-xs text-muted-foreground">
+                Leave the right field empty for a threshold proof (≥). Fill it for a range proof
+                (low ≤ salary ≤ high).
+              </p>
             </div>
             {error && (
               <div className="rounded-md border border-veil-danger/40 bg-veil-danger/10 p-3 text-sm text-veil-danger">

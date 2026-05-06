@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useAccount, useReadContract, useWriteContract } from "wagmi";
+import { useAccount, useReadContract, useSignTypedData, useWriteContract } from "wagmi";
 import { CONTRACTS, PAYROLL_ABI, CUSD_ABI } from "@/lib/contracts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -9,8 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RoleGuard } from "@/components/role-guard";
 import { encryptUint64 } from "@/lib/encrypt-input";
-import { shortAddr } from "@/lib/utils";
-import { Plus, Play, Banknote, ShieldCheck, Pause, Loader2 } from "lucide-react";
+import { userDecryptBatch } from "@/lib/userDecrypt";
+import { formatUSD, shortAddr } from "@/lib/utils";
+import { TxLink } from "@/components/tx-link";
+import { Plus, Play, Banknote, ShieldCheck, Pause, Loader2, Eye, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 
 export default function EmployerPage() {
@@ -24,6 +26,7 @@ export default function EmployerPage() {
 function EmployerDashboard() {
   const { address } = useAccount();
   const { writeContractAsync } = useWriteContract();
+  const { signTypedDataAsync } = useSignTypedData();
   const [busy, setBusy] = useState<string | null>(null);
 
   const { data: auditor, refetch: refetchAuditor } = useReadContract({
@@ -54,11 +57,11 @@ function EmployerDashboard() {
   const [newAuditor, setNewAuditor] = useState("");
   const [fundAmount, setFundAmount] = useState("100000");
 
-  async function handle<T>(label: string, fn: () => Promise<T>) {
+  async function handleTx(label: string, fn: () => Promise<`0x${string}`>) {
     try {
       setBusy(label);
-      await fn();
-      toast.success(`${label} ✓`);
+      const hash = await fn();
+      toast.success(label, { description: <TxLink hash={hash} /> });
       refetchList();
       refetchCount();
       refetchAuditor();
@@ -70,69 +73,78 @@ function EmployerDashboard() {
   }
 
   const addEmployee = () =>
-    handle("Add employee", async () => {
-      await writeContractAsync({
+    handleTx("Add employee", async () => {
+      const hash = await writeContractAsync({
         address: CONTRACTS.Payroll,
         abi: PAYROLL_ABI,
         functionName: "addEmployee",
         args: [newEmployee as `0x${string}`],
       });
       setNewEmployee("");
+      return hash;
     });
 
   const setSalary = (employee: string) =>
-    handle(`Set salary for ${shortAddr(employee)}`, async () => {
+    handleTx(`Set salary for ${shortAddr(employee)}`, async () => {
       const value = Number(salaryInputs[employee] ?? "0");
       if (!value || value <= 0) throw new Error("Enter a positive salary");
       const { handle, inputProof } = await encryptUint64(CONTRACTS.Payroll, address!, value);
-      await writeContractAsync({
+      const hash = await writeContractAsync({
         address: CONTRACTS.Payroll,
         abi: PAYROLL_ABI,
         functionName: "setSalary",
         args: [employee as `0x${string}`, handle, inputProof],
+        gas: 2_000_000n,
       });
       setSalaryInputs((s) => ({ ...s, [employee]: "" }));
+      return hash;
     });
 
   const runPayroll = () =>
-    handle("Run payroll", async () => {
+    handleTx("Run payroll", async () => {
       if (!count || (count as bigint) === 0n) throw new Error("No employees");
-      await writeContractAsync({
+      // Each employee = ~1 FHE.add (162k HCU) + ~3 ACL grants. Budget conservatively.
+      const employeeCount = Number(count as bigint);
+      const gasPerEmployee = 1_000_000n;
+      return writeContractAsync({
         address: CONTRACTS.Payroll,
         abi: PAYROLL_ABI,
         functionName: "runPayroll",
         args: [0n, count as bigint],
+        gas: 1_500_000n + gasPerEmployee * BigInt(employeeCount),
       });
     });
 
   const fundPool = () =>
-    handle("Fund pool", async () => {
+    handleTx("Fund pool", async () => {
       const value = Number(fundAmount);
       if (!value || value <= 0) throw new Error("Enter a positive amount");
       const { handle, inputProof } = await encryptUint64(CONTRACTS.CUSD, address!, value);
-      await writeContractAsync({
+      return writeContractAsync({
         address: CONTRACTS.CUSD,
         abi: CUSD_ABI,
         functionName: "mint",
         args: [CONTRACTS.Payroll, handle, inputProof],
+        gas: 5_000_000n,
       });
     });
 
   const setAuditor = () =>
-    handle("Rotate auditor", async () => {
+    handleTx("Rotate auditor", async () => {
       if (!newAuditor.startsWith("0x")) throw new Error("Invalid address");
-      await writeContractAsync({
+      const hash = await writeContractAsync({
         address: CONTRACTS.Payroll,
         abi: PAYROLL_ABI,
         functionName: "setAuditor",
         args: [newAuditor as `0x${string}`],
       });
       setNewAuditor("");
+      return hash;
     });
 
   const togglePause = (employee: string, currentlyPaused: boolean) =>
-    handle(`${currentlyPaused ? "Unpause" : "Pause"} ${shortAddr(employee)}`, async () => {
-      await writeContractAsync({
+    handleTx(`${currentlyPaused ? "Unpause" : "Pause"} ${shortAddr(employee)}`, async () => {
+      return writeContractAsync({
         address: CONTRACTS.Payroll,
         abi: PAYROLL_ABI,
         functionName: "pauseEmployee",
@@ -176,6 +188,8 @@ function EmployerDashboard() {
                     onSetSalary={() => setSalary(e)}
                     onTogglePause={togglePause}
                     busyLabel={busy}
+                    viewerAddress={address}
+                    signTypedDataAsync={signTypedDataAsync}
                   />
                 ))}
               </div>
@@ -270,6 +284,8 @@ function EmployeeRow({
   onSetSalary,
   onTogglePause,
   busyLabel,
+  viewerAddress,
+  signTypedDataAsync,
 }: {
   employee: string;
   salaryInput: string;
@@ -277,6 +293,8 @@ function EmployeeRow({
   onSetSalary: () => void;
   onTogglePause: (employee: string, paused: boolean) => void;
   busyLabel: string | null;
+  viewerAddress?: `0x${string}`;
+  signTypedDataAsync: (args: any) => Promise<`0x${string}`>;
 }) {
   const { data: salary } = useReadContract({
     address: CONTRACTS.Payroll,
@@ -292,19 +310,80 @@ function EmployeeRow({
   });
 
   const ZERO = "0x0000000000000000000000000000000000000000000000000000000000000000";
-  const hasSalary = salary && (salary as string) !== ZERO;
+  const salaryHandle = (salary as string) ?? ZERO;
+  const hasSalary = salaryHandle !== ZERO;
   const isPaused = !!paused;
   const setLabel = `Set salary for ${shortAddr(employee)}`;
   const pauseLabel = `${isPaused ? "Unpause" : "Pause"} ${shortAddr(employee)}`;
 
+  const [decrypted, setDecrypted] = useState<bigint | null>(null);
+  const [decryptBusy, setDecryptBusy] = useState(false);
+
+  // Reset the decrypted view when the underlying handle rotates (e.g. after a re-set).
+  useEffect(() => setDecrypted(null), [salaryHandle]);
+
+  const decryptSalary = async () => {
+    if (!hasSalary || !viewerAddress) return;
+    try {
+      setDecryptBusy(true);
+      const map = await userDecryptBatch(
+        [{ handle: salaryHandle, contractAddress: CONTRACTS.Payroll }],
+        viewerAddress,
+        ((typedData: any) => signTypedDataAsync(typedData)) as any,
+      );
+      const v = map.get(salaryHandle.toLowerCase());
+      if (v === undefined) throw new Error("No value returned");
+      setDecrypted(typeof v === "bigint" ? v : BigInt(v));
+    } catch (e: any) {
+      toast.error("Decrypt salary failed", {
+        description:
+          e?.shortMessage ??
+          e?.message ??
+          "Connected wallet may not have ACL on this salary (employer ≠ auditor in production).",
+      });
+    } finally {
+      setDecryptBusy(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex flex-col">
+      <div className="flex min-w-0 flex-col gap-1">
         <span className="font-mono text-sm">{shortAddr(employee, 10, 8)}</span>
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-          {hasSalary ? "salary set" : "no salary yet"}
-          {isPaused ? " · paused" : ""}
-        </span>
+        {hasSalary ? (
+          decrypted !== null ? (
+            <div className="inline-flex w-fit items-center gap-1.5 rounded-md border border-veil-unlocked/30 bg-veil-unlocked/10 px-2 py-1 text-xs text-veil-unlocked">
+              <Eye className="h-3 w-3" />
+              <span className="font-display font-semibold">{formatUSD(decrypted)}</span>
+              <span className="text-[10px] uppercase tracking-wider opacity-70">decrypted</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={decryptSalary}
+              disabled={decryptBusy || !viewerAddress}
+              className="inline-flex w-fit items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              title={salaryHandle}
+            >
+              {decryptBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <EyeOff className="h-3 w-3" />
+              )}
+              <span className="font-mono">{shortAddr(salaryHandle, 8, 6)}</span>
+              <span className="text-[10px] uppercase tracking-wider opacity-70">
+                {decryptBusy ? "decrypting…" : "click to decrypt"}
+              </span>
+            </button>
+          )
+        ) : (
+          <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            no salary yet
+          </span>
+        )}
+        {isPaused && (
+          <span className="text-[10px] uppercase tracking-wider text-veil-danger">paused</span>
+        )}
       </div>
       <div className="flex items-center gap-2">
         <Input

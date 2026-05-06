@@ -26,8 +26,12 @@ contract IncomeOracle is ZamaEthereumConfig {
         address employer;
     }
 
-    /// @notice (employee, threshold) → most recent proof record.
+    /// @notice (employee, threshold) → most recent at-least proof record.
     mapping(address => mapping(uint64 => ProofRecord)) private _proofs;
+
+    /// @notice (employee, keccak256(low,high)) → most recent range proof record.
+    ///         Keyed by hash so we don't pay for a doubly-nested mapping per query.
+    mapping(address => mapping(bytes32 => ProofRecord)) private _rangeProofs;
 
     event IncomeProofIssued(
         address indexed employee,
@@ -36,8 +40,17 @@ contract IncomeOracle is ZamaEthereumConfig {
         uint64 issuedAt
     );
 
+    event IncomeRangeProofIssued(
+        address indexed employee,
+        uint64 low,
+        uint64 high,
+        bytes32 handle,
+        uint64 issuedAt
+    );
+
     error UnknownEmployee(address account);
     error SalaryNotSet(address account);
+    error InvalidRange(uint64 low, uint64 high);
 
     constructor(Payroll payroll_) {
         payroll = payroll_;
@@ -52,7 +65,7 @@ contract IncomeOracle is ZamaEthereumConfig {
         euint64 salary = payroll.salaryOf(msg.sender);
         if (!FHE.isInitialized(salary)) revert SalaryNotSet(msg.sender);
 
-        ebool ok = FHE.ge(salary, FHE.asEuint64(threshold));
+        ebool ok = FHE.ge(salary, threshold);
         FHE.allowThis(ok);
         FHE.makePubliclyDecryptable(ok);
 
@@ -76,5 +89,49 @@ contract IncomeOracle is ZamaEthereumConfig {
         ProofRecord memory p = _proofs[employee][threshold];
         if (p.issuedAt == 0) return false;
         return block.timestamp - p.issuedAt <= MAX_PROOF_AGE;
+    }
+
+    /// @notice Issue a publicly-decryptable proof that `low ≤ msg.sender's salary ≤ high`.
+    /// @dev    Computes `FHE.and(FHE.ge(salary, low), FHE.le(salary, high))` over the
+    ///         encrypted salary, makes the resulting ebool publicly decryptable, and
+    ///         records a `ProofRecord` keyed by `keccak256(low, high)`. Useful for
+    ///         tier-based qualification where a single threshold is too coarse
+    ///         (e.g. "earns enough for tier-2 but not jumbo").
+    function proveIncomeBetween(uint64 low, uint64 high) external returns (bytes32 handle) {
+        if (high < low) revert InvalidRange(low, high);
+        if (!payroll.isEmployee(msg.sender)) revert UnknownEmployee(msg.sender);
+        euint64 salary = payroll.salaryOf(msg.sender);
+        if (!FHE.isInitialized(salary)) revert SalaryNotSet(msg.sender);
+
+        // Scalar overloads (`euint64, uint64`) skip the trivial-encrypt step that the
+        // encrypted-encrypted variants require. This roughly halves the HCU budget for
+        // this function and keeps it under the per-tx coprocessor cap on Sepolia.
+        ebool geLow = FHE.ge(salary, low);
+        ebool leHigh = FHE.le(salary, high);
+        ebool ok = FHE.and(geLow, leHigh);
+        FHE.allowThis(ok);
+        FHE.makePubliclyDecryptable(ok);
+
+        handle = FHE.toBytes32(ok);
+        uint64 nowTs = uint64(block.timestamp);
+        _rangeProofs[msg.sender][_rangeKey(low, high)] = ProofRecord({
+            handle: handle,
+            issuedAt: nowTs,
+            employer: payroll.employer()
+        });
+        emit IncomeRangeProofIssued(msg.sender, low, high, handle, nowTs);
+    }
+
+    /// @notice Look up the most recent range proof for a (employee, low, high) tuple.
+    function getRangeProof(
+        address employee,
+        uint64 low,
+        uint64 high
+    ) external view returns (ProofRecord memory) {
+        return _rangeProofs[employee][_rangeKey(low, high)];
+    }
+
+    function _rangeKey(uint64 low, uint64 high) private pure returns (bytes32) {
+        return keccak256(abi.encode(low, high));
     }
 }

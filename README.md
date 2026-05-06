@@ -1,6 +1,6 @@
 # VeilFHE
 
-**Income proof for confidential payroll. Built on the [Zama Protocol](https://docs.zama.org).**
+**Confidential income. Trustless lending. One primitive. Built on the [Zama Protocol](https://docs.zama.org).**
 
 Confidential payroll already works on Ethereum mainnet. Bron is doing it. So are at least half a dozen hackathon projects (Blindroll, DripPay, BlocPaie, Paychain, cPay…). They all hit the same wall:
 
@@ -8,9 +8,12 @@ Confidential payroll already works on Ethereum mainnet. Bron is doing it. So are
 >
 > — Zama Developer Program, Builder Track [bounty description](https://community.zama.org/c/bounty-track/)
 
-VeilFHE closes that gap with a small, reusable primitive: **`proveIncomeAtLeast(threshold)`**. The contract reads the encrypted salary, computes `FHE.ge(salary, threshold)`, makes the resulting boolean publicly decryptable, and signs it with the Zama KMS quorum. A lender or landlord with the URL gets a verifiable ✅/❌ — and **never sees the salary**.
+VeilFHE closes that gap with two contracts that compose:
 
-The payroll system is here as the test bed. The primitive is the contribution.
+1. **`IncomeOracle.proveIncomeAtLeast(threshold)`** — issues a publicly-decryptable, KMS-signed `ebool` attesting the encrypted salary is ≥ threshold. Replay-protected with a 24h staleness window.
+2. **`LendingPool.approveLoan(borrower, threshold, encPrincipal, …, abiEncodedClearValues, decryptionProof)`** — consumes the proof on-chain via `FHE.checkSignatures(...)` and disburses confidential cUSD. Trustless: a borrower can't get a loan without a fresh, KMS-quorum-signed proof; nobody can forge one.
+
+Other Zama submissions stop at "encrypted salaries." VeilFHE is the only one that closes the loop with an on-chain trustless verifier — and hits two bounty tracks (Income Proof + Confidential Lending) with one repo.
 
 > Submission for the **Zama Confidential Finance Bounty** — May 2026. Deadline 2026-05-10 23:59 AOE.
 
@@ -20,13 +23,27 @@ The payroll system is here as the test bed. The primitive is the contribution.
 
 ```
 1. Employer  →  encrypts a salary, sets it on-chain
-2. Employee  →  decrypts only their own salary client-side
+2. Employee  →  decrypts only their own salary client-side; issues threshold proofs
 3. Auditor   →  decrypts every salary (ACL granted by construction, not trust)
-4. Verifier  →  reads "earns ≥ $4,000?" with a public KMS-signed proof,
-                without ever seeing the salary itself
+4. Verifier  →  reads "earns ≥ $4,000?" with a public KMS-signed proof, walletless
+5. Lender    →  smart-contract verifies the same proof on-chain via FHE.checkSignatures
+                and disburses confidential cUSD to the borrower — trustless, no KYC tx
 ```
 
-Same encrypted state on-chain. Four different parties. Four different views. All governed by ACL grants in Solidity.
+Same encrypted state on-chain. Five different parties. Five different views. All governed by ACL grants in Solidity — and a KMS quorum the EVM itself can verify.
+
+### Issue · Prove · Consume
+
+```
+┌────────────┐    ┌────────────┐    ┌────────────┐
+│ Payroll    │ →  │IncomeOracle│ →  │LendingPool │ → cUSD to borrower
+│ (issuer)   │    │ (proof)    │    │ (consumer) │
+└────────────┘    └────────────┘    └────────────┘
+   encrypted          ebool +           FHE.checkSignatures
+   salary             KMS sig           reverts on bad proof
+```
+
+The income proof is a primitive, not a payroll feature. Any one of the three can be swapped (different issuer, different consumer) without changing the others.
 
 ### The income-proof primitive
 
@@ -45,9 +62,42 @@ function proveIncomeAtLeast(uint64 threshold) external returns (bytes32 handle) 
 }
 ```
 
-Verifier (any third party with the URL) calls `instance.publicDecrypt([handle])` via the relayer SDK. The relayer returns the boolean cleartext + a KMS quorum signature. For trustless integrations a counterparty contract can call `FHE.checkSignatures(handles, abiEncodedClearValues, decryptionProof)` on-chain.
+Verifier (any third party with the URL) calls `instance.publicDecrypt([handle])` via the relayer SDK. The relayer returns the boolean cleartext + a KMS quorum signature. **Replay protection** is built in: every proof carries an `issuedAt` timestamp; verifiers reject proofs older than 24 hours.
 
-**Replay protection** is built in: every proof carries an `issuedAt` timestamp; the public verifier rejects proofs older than 24 hours.
+### Trustless on-chain consumption
+
+```solidity
+// LendingPool.sol — the proof actually being consumed, not just claimed
+function approveLoan(
+    address borrower,
+    uint64 threshold,
+    externalEuint64 encryptedPrincipal,
+    bytes calldata inputProof,
+    bytes calldata abiEncodedCleartexts,
+    bytes calldata decryptionProof
+) external nonReentrant returns (uint256 loanId) {
+    _verifyProof(borrower, threshold, abiEncodedCleartexts, decryptionProof);
+    bytes32 principalHandle = _disburse(borrower, encryptedPrincipal, inputProof);
+    loanId = _recordLoan(borrower, threshold, principalHandle);
+}
+
+function _verifyProof(...) private {
+    IncomeOracle.ProofRecord memory rec = oracle.getProof(borrower, threshold);
+    if (rec.issuedAt == 0) revert NoProof(borrower, threshold);
+    if (block.timestamp - rec.issuedAt > oracle.MAX_PROOF_AGE())
+        revert StaleProof(rec.issuedAt, ...);
+
+    bytes32[] memory handles = new bytes32[](1);
+    handles[0] = rec.handle;
+    FHE.checkSignatures(handles, abiEncodedCleartexts, decryptionProof);
+    //   ↑ reverts on InvalidKMSSignatures, emits PublicDecryptionVerified
+
+    if (!abi.decode(abiEncodedCleartexts, (bool)))
+        revert IncomeBelowThreshold(...);
+}
+```
+
+Test #5 in `LendingPool.ts` proves the verification is real, not just claimed: flip a single byte in `decryptionProof` and the tx reverts.
 
 ---
 
@@ -68,8 +118,10 @@ This is a crowded space. Being honest about that:
 
 - ✅ Threshold proof primitive (`FHE.ge` + public decryption + KMS signature) — implemented and live on Sepolia, not roadmapped.
 - ✅ **Public verifier URL** — `/verify/[employee]/[threshold]` works without a wallet. Anyone with the link gets a KMS-signed ✅/❌. No prior FHE payroll project ships this.
-- ✅ Explicit **replay protection** with `issuedAt` + 24h staleness window enforced by the verifier. None of the prior projects ship this.
+- ✅ **On-chain trustless consumer** — `LendingPool.approveLoan` calls `FHE.checkSignatures` and disburses confidential cUSD only when the KMS quorum verifies. **No other Zama bounty submission has this.** The income proof is genuinely consumable by other smart contracts, not just by humans clicking links.
+- ✅ Explicit **replay protection** with `issuedAt` + 24h staleness window enforced both by the off-chain verifier and the on-chain LendingPool.
 - ✅ **Auditor rotation that re-grants ACL** on every existing salary handle in one tx. Most "auditor" implementations grant ACL only at `setSalary` time — rotation silently breaks visibility into historical state.
+- ✅ **Hits two bounty tracks with one repo** — Income Proof (the primitive) + Confidential Lending (the consumer). The lending pool is not a separate product; it's the proof's natural continuation.
 
 What VeilFHE deliberately does **not** try to win on:
 
@@ -88,18 +140,20 @@ What VeilFHE deliberately does **not** try to win on:
 contracts/
 ├── CUSD.sol              ERC-7984 stablecoin (DEMO faucet — production wraps real USDC)
 ├── Payroll.sol           Per-employer payroll book; ACL-gated salaries; nonReentrant claim
-└── IncomeOracle.sol      Replay-protected publicly-decryptable threshold proofs   ★
+├── IncomeOracle.sol      Replay-protected publicly-decryptable threshold proofs    ★
+└── LendingPool.sol       Trustless on-chain consumer; FHE.checkSignatures + cUSD   ★★
 
 frontend/                 Next.js 14 + Tailwind + shadcn-style UI + wagmi/viem
                           + @zama-fhe/relayer-sdk (web ESM entry, dynamic-imported)
-├── /                     Landing — "world view vs your view" hero
+├── /                     Landing — "Issue · Prove · Consume" hero + 5-role grid
 ├── /employer             Set salaries, run payroll, fund pool, rotate auditor, pause employee
-├── /employee             Decrypt own salary + accrued, claim, generate income proof URL
+├── /employee             Decrypt own salary + accrued, claim, generate proof URL with countdown
 ├── /auditor              Paginated decrypt of all salaries, CSV export
-└── /verify/[emp]/[thr]   ★ Public proof verifier — no wallet required
+├── /verify/[emp]/[thr]   ★ Walletless proof verifier; surfaces on-chain bytes; KMS tooltip
+└── /lender/[emp]/[thr]   ★★ Wallet-gated lender flow: encrypts principal, calls approveLoan
 ```
 
-★ = the income-proof contribution. The rest exists to make the primitive demonstrable end-to-end.
+★ = the income-proof contribution. ★★ = the on-chain trustless consumer. The rest exists to make the primitive demonstrable end-to-end.
 
 ### ACL grants per ciphertext
 
@@ -108,6 +162,7 @@ frontend/                 Next.js 14 + Tailwind + shadcn-style UI + wagmi/viem
 | `salaries[employee]`    | self (Payroll), employee, auditor, IncomeOracle |
 | `accrued[employee]`     | self (Payroll), employee, auditor             |
 | Income-proof boolean    | self (IncomeOracle), then `makePubliclyDecryptable` |
+| Loan principal (ebool returned by `cusd.confidentialTransfer`) | self (LendingPool), cUSD; cUSD's internal ACL extends to the borrower |
 
 ### Security choices
 
@@ -126,9 +181,9 @@ frontend/                 Next.js 14 + Tailwind + shadcn-style UI + wagmi/viem
 # 1. Install
 pnpm install
 
-# 2. Compile + test contracts (mock fhEVM, runs offline, ~300ms)
+# 2. Compile + test contracts (mock fhEVM, runs offline, ~500ms)
 pnpm --filter contracts compile
-pnpm --filter contracts test                     # 11/11 passing
+pnpm --filter contracts test                     # 17/17 passing
 
 # 3. Deploy locally for sanity
 pnpm --filter contracts exec hardhat deploy
@@ -147,6 +202,8 @@ npx hardhat vars set ETHERSCAN_API_KEY            # optional, for verify
 
 npx hardhat deploy --network sepolia
 # Addresses auto-write to ../frontend/lib/addresses.json
+# The LendingPool is auto-funded with 100k cUSD on a fresh Sepolia deploy.
+# To top up later: npx hardhat veilfhe:fund-pool --amount 50000 --network sepolia
 ```
 
 For the frontend on Sepolia, set the same RPC in `frontend/.env.local`:
@@ -203,14 +260,36 @@ The signature is cached in `sessionStorage` for 7 days — subsequent decrypts i
 
 Same `userDecrypt` flow, but the auditor's wallet was granted ACL on every salary at `setSalary` time. The frontend batches handles in groups of 24 (each `euint64` = 64 bits; the SDK caps total handle bits at 2048 per call).
 
-### Verifier — verify an income proof
+### Verifier — verify an income proof (walletless)
 
 ```ts
-const { clearValues } = await instance.publicDecrypt([proofHandle]);
-const ok = clearValues[proofHandle.toLowerCase()];   // true | false
+const { cleartext, abiEncodedClearValues, decryptionProof } = await publicDecryptHandle(handle);
+//   ^ true | false               raw bytes for on-chain `FHE.checkSignatures`
 ```
 
-The relayer returns the boolean cleartext, the abi-encoded cleartext, and a KMS-quorum decryption proof. The verifier sees `true` or `false` — never the salary. For trustless on-chain integrations, a counterparty contract can call `FHE.checkSignatures(handles, abiEncodedClearValues, decryptionProof)` (note: `internal`, not `view`, reverts on bad sigs).
+The relayer returns the boolean cleartext, the abi-encoded cleartext, and a KMS-quorum decryption proof. The verifier sees `true` or `false` — never the salary.
+
+### Lender — consume the proof on-chain
+
+```ts
+// 1. Fetch the proof bytes off-chain (no wallet needed for this part)
+const { abiEncodedClearValues, decryptionProof } = await publicDecryptHandle(rec.handle);
+
+// 2. Encrypt the loan principal client-side (lender's wallet)
+const enc = await encryptUint64(LENDING_POOL_ADDRESS, lender, 5_000);
+
+// 3. Submit the on-chain approval — the contract verifies KMS sigs and disburses
+await writeContract({
+  address: LENDING_POOL_ADDRESS,
+  abi: LENDING_POOL_ABI,
+  functionName: "approveLoan",
+  args: [borrower, threshold, enc.handle, enc.inputProof, abiEncodedClearValues, decryptionProof],
+});
+// ↑ on-chain: FHE.checkSignatures(...) reverts on tamper; emits PublicDecryptionVerified;
+//   abi.decode((bool)) gates IncomeBelowThreshold; cusd.confidentialTransfer disburses.
+```
+
+The borrower's confidential cUSD balance increases. Etherscan sees only the `LoanApproved` event with a ciphertext handle — no salary, no principal, no plaintext.
 
 ---
 
@@ -218,12 +297,12 @@ The relayer returns the boolean cleartext, the abi-encoded cleartext, and a KMS-
 
 | Criterion              | How VeilFHE addresses it |
 | ---------------------- | ------------------------ |
-| **Innovation**         | First implementation of a public, replay-protected, threshold-based income-proof primitive on fhEVM. Closes a gap [Zama has openly called out](https://community.zama.org/c/bounty-track/) as unsolved by every prior FHE payroll. |
-| **Compliance awareness** | Auditor is structurally enforced (`require(auditor != address(0))`), rotation re-grants ACL on historical salaries, every salary emits a `SalarySet` event for off-chain indexing. Employee pause for compromised-wallet recovery. |
-| **Real-world potential** | Two markets at once: confidential payroll (Bron is already in production) and threshold-based credentialing (under-collateralized lending, rental qualification, KYC-lite onboarding). |
-| **Technical implementation** | Full fhEVM surface: encrypted inputs (`fromExternal`), arithmetic (`add`), comparison (`ge`), selective ACL grants, public decryption, KMS signature verification, ERC-7984 confidential token integration. |
-| **Production readiness** | `nonReentrant` claim, paginated `runPayroll`, employee pause, replay-protected proofs, NatSpec on every external function, **11 passing unit tests** covering ACL gating + auditor rotation + claim integration + proof true/false. |
-| **Usability**          | Four-role UX with a recurring visual primitive (lock → eye), session-cached signatures, 24-hour proof staleness UI, CSV export for auditors, **wallet-free public verifier page**. |
+| **Innovation**         | First implementation of a public, replay-protected, threshold-based income-proof primitive on fhEVM **and** the first on-chain trustless consumer that disburses confidential cUSD via `FHE.checkSignatures`. Closes a gap [Zama has openly called out](https://community.zama.org/c/bounty-track/) as unsolved by every prior FHE payroll. |
+| **Compliance awareness** | Auditor is structurally enforced (`require(auditor != address(0))`), rotation re-grants ACL on historical salaries, every salary emits a `SalarySet` event, every loan emits a `LoanApproved` event with a ciphertext principal handle. Employee pause for compromised-wallet recovery. |
+| **Real-world potential** | Three markets at once: confidential payroll (Bron is already in production), public threshold-based credentialing (rental, embassy, KYC-lite), and on-chain under-collateralized lending. The lending pool turns "I earn ≥ X" into actual money movement, gated by a smart contract — the moat the income-proof angle was always pointing at. |
+| **Technical implementation** | Full fhEVM surface: encrypted inputs (`fromExternal`), arithmetic (`add`), comparison (`ge`), selective ACL grants, public decryption, on-chain KMS signature verification (`FHE.checkSignatures`), ERC-7984 confidential token integration. |
+| **Production readiness** | `nonReentrant` on both `claim` and `approveLoan`, paginated `runPayroll`, employee pause, replay-protected proofs, NatSpec on every external function, **17 passing unit tests** including a tamper test that flips a byte in `decryptionProof` and asserts revert. |
+| **Usability**          | Five-role UX with a recurring visual primitive (lock → eye), session-cached signatures, live proof-expiry countdowns, KMS quorum tooltips, CSV export for auditors, **wallet-free public verifier page**, and a one-click on-chain "Approve loan" demo. |
 
 ---
 
@@ -235,23 +314,27 @@ The relayer returns the boolean cleartext, the abi-encoded cleartext, and a KMS-
 │   ├── contracts/
 │   │   ├── CUSD.sol
 │   │   ├── Payroll.sol
-│   │   └── IncomeOracle.sol               ★ the primitive
-│   ├── deploy/deploy.ts        hardhat-deploy: CUSD → Payroll → IncomeOracle, wire references,
-│   │                            export addresses + ABIs to ../frontend/lib/
+│   │   ├── IncomeOracle.sol               ★ the primitive
+│   │   └── LendingPool.sol                ★★ the on-chain trustless consumer
+│   ├── deploy/deploy.ts        hardhat-deploy: CUSD → Payroll → IncomeOracle → LendingPool,
+│   │                            wire references, mint pool reserve, export addresses + ABIs
 │   ├── test/
 │   │   ├── Payroll.ts          7 tests: ACL gating, auditor rotation, paginated payroll, claim, pause
-│   │   └── IncomeOracle.ts     4 tests: true/false proof, replay record, freshness, non-employee revert
-│   └── tasks/veilfhe.ts        CLI: status, add-employee, set-salary, run-payroll
+│   │   ├── IncomeOracle.ts     4 tests: true/false proof, replay record, freshness, non-employee revert
+│   │   └── LendingPool.ts      6 tests: disburse happy path, NoProof, StaleProof, IncomeBelowThreshold,
+│   │                                   tampered decryptionProof revert, LoanApproved event
+│   └── tasks/veilfhe.ts        CLI: status, add-employee, set-salary, run-payroll, fund-pool
 └── frontend/                   Next.js 14 (App Router)
-    ├── app/                    landing, employer, employee, auditor, verify
+    ├── app/                    landing, employer, employee, auditor, verify, lender
     ├── components/
     │   ├── encrypted-amount.tsx  the lock→eye component
     │   ├── role-guard.tsx        on-chain ACL gate
-    │   └── ui/                   shadcn-style primitives
+    │   ├── proof-expiry.tsx      live countdown badge with auto-tick
+    │   └── ui/                   shadcn-style primitives (button, card, badge, tooltip, …)
     └── lib/
         ├── relayer.ts          two singletons: wallet-bound + public (RPC-only) for the verifier
         ├── userDecrypt.ts      EIP-712 session cache, batched handles
-        ├── publicDecrypt.ts    unwraps SDK { clearValues, abiEncodedClearValues, decryptionProof }
+        ├── publicDecrypt.ts    returns { cleartext, abiEncodedClearValues, decryptionProof }
         ├── encrypt-input.ts
         ├── wagmi.ts            injected connector only (no native deps)
         └── contracts.ts        deployed addresses + ABIs

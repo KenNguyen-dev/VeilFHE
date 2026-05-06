@@ -59,7 +59,7 @@ contract Payroll is ZamaEthereumConfig, ReentrancyGuard {
     error EmployeePausedError(address account);
     error PayrollEmpty();
     error InvalidRange(uint256 start, uint256 end);
-    error OracleAlreadySet();
+    error OracleRequired();
 
     modifier onlyEmployer() {
         if (msg.sender != employer) revert NotEmployer(msg.sender);
@@ -74,12 +74,23 @@ contract Payroll is ZamaEthereumConfig, ReentrancyGuard {
         emit AuditorSet(address(0), auditor_);
     }
 
-    /// @notice One-time wiring of the IncomeOracle. Set after deploy by the employer.
-    /// @dev    Cannot be changed after the first call to keep proof issuance auditable.
+    /// @notice Set or rotate the IncomeOracle wiring. Re-grants ACL on every existing
+    ///         salary handle to the new oracle in one tx — mirrors `setAuditor` so a
+    ///         migrated oracle can read historical state without re-entering salaries.
+    ///         Pass `address(0)` is rejected; if you really need to detach, deploy a
+    ///         fresh Payroll.
     function setIncomeOracle(address oracle) external onlyEmployer {
-        if (incomeOracle != address(0)) revert OracleAlreadySet();
+        if (oracle == address(0)) revert OracleRequired();
+        address old = incomeOracle;
         incomeOracle = oracle;
-        emit IncomeOracleSet(address(0), oracle);
+        // Re-grant ACL on existing salary handles so the new oracle can read them.
+        // Skipping accrued — IncomeOracle only needs salary visibility.
+        uint256 len = employees.length;
+        for (uint256 i; i < len; ++i) {
+            euint64 s = _salaries[employees[i]];
+            if (FHE.isInitialized(s)) FHE.allow(s, oracle);
+        }
+        emit IncomeOracleSet(old, oracle);
     }
 
     /// @notice Rotate the auditor and re-grant ACL on every existing salary + accrued
@@ -164,9 +175,14 @@ contract Payroll is ZamaEthereumConfig, ReentrancyGuard {
         emit PayrollRun(start, end, block.timestamp);
     }
 
-    /// @notice Claim accrued balance as cUSD. Resets accrued to encrypted zero.
-    /// @dev    Checks-effects-interactions: snapshot accrued, zero storage,
+    /// @notice Claim accrued balance as cUSD. Resets accrued storage.
+    /// @dev    Checks-effects-interactions: snapshot accrued, clear storage,
     ///         then transfer. nonReentrant against ERC-7984 callback hooks.
+    ///         HCU optimization: we `delete _accrued[msg.sender]` (raw bytes32(0))
+    ///         instead of writing a fresh `FHE.asEuint64(0)` handle. `FHE.isInitialized`
+    ///         reads bytes32(0) as uninitialized, so repeated `claim()` correctly
+    ///         reverts with `PayrollEmpty`. This trims one trivial-encrypt + three
+    ///         ACL grants from the per-tx HCU budget on Sepolia.
     function claim() external nonReentrant {
         if (!isEmployee[msg.sender]) revert UnknownEmployee(msg.sender);
         if (paused[msg.sender]) revert EmployeePausedError(msg.sender);
@@ -174,15 +190,14 @@ contract Payroll is ZamaEthereumConfig, ReentrancyGuard {
         euint64 amt = _accrued[msg.sender];
         if (!FHE.isInitialized(amt)) revert PayrollEmpty();
 
-        // CRITICAL: allow cUSD to use this ciphertext as a transfer amount
+        // CRITICAL: allow cUSD to use this ciphertext as a transfer amount.
         FHE.allow(amt, address(cusd));
 
-        // Effects: zero accrued before the external call
-        euint64 zero = FHE.asEuint64(0);
-        _accrued[msg.sender] = zero;
-        _grantAccruedAcl(zero, msg.sender);
+        // Effects: clear accrued storage to bytes32(0). No FHE ops, no ACL grants.
+        // (Solidity's `delete` doesn't apply to user-defined value types, so wrap zero.)
+        _accrued[msg.sender] = euint64.wrap(bytes32(0));
 
-        // Interaction: transfer; ERC7984 returns the actually transferred handle
+        // Interaction: transfer; ERC7984 returns the actually transferred handle.
         euint64 transferred = cusd.confidentialTransfer(msg.sender, amt);
         emit Claimed(msg.sender, FHE.toBytes32(transferred));
     }

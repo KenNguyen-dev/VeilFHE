@@ -99,4 +99,51 @@ describe("IncomeOracle", function () {
       "UnknownEmployee",
     );
   });
+
+  it("issues a TRUE range proof when low <= salary <= high", async function () {
+    const { oracle } = await setupAlice(5000);
+    await (await oracle.connect(signers.alice).proveIncomeBetween(3000, 7000)).wait();
+    const rec = await oracle.getRangeProof(signers.alice.address, 3000, 7000);
+    expect(rec.handle).to.not.eq(ethers.ZeroHash);
+    expect(rec.issuedAt).to.be.greaterThan(0n);
+
+    const clear = await fhevm.publicDecryptEbool(rec.handle);
+    expect(clear).to.eq(true);
+  });
+
+  it("issues a FALSE range proof when salary > high", async function () {
+    const { oracle } = await setupAlice(8000);
+    await (await oracle.connect(signers.alice).proveIncomeBetween(3000, 7000)).wait();
+    const rec = await oracle.getRangeProof(signers.alice.address, 3000, 7000);
+
+    const clear = await fhevm.publicDecryptEbool(rec.handle);
+    expect(clear).to.eq(false);
+  });
+
+  it("issues a FALSE range proof when salary < low", async function () {
+    const { oracle } = await setupAlice(2000);
+    await (await oracle.connect(signers.alice).proveIncomeBetween(3000, 7000)).wait();
+    const rec = await oracle.getRangeProof(signers.alice.address, 3000, 7000);
+
+    const clear = await fhevm.publicDecryptEbool(rec.handle);
+    expect(clear).to.eq(false);
+  });
+
+  it("setIncomeOracle rotation re-grants ACL so a new oracle reads existing salaries", async function () {
+    const { payroll, payrollAddr } = await setupAlice(5000);
+
+    // Deploy a brand-new oracle and rotate Payroll's wiring to it.
+    const oracleFactory = (await ethers.getContractFactory(
+      "IncomeOracle",
+      signers.employer,
+    )) as IncomeOracle__factory;
+    const newOracle = (await oracleFactory.deploy(payrollAddr)) as IncomeOracle;
+    await (await payroll.connect(signers.employer).setIncomeOracle(await newOracle.getAddress())).wait();
+
+    // Alice issues a proof through the NEW oracle — which only works if ACL was re-granted.
+    await (await newOracle.connect(signers.alice).proveIncomeAtLeast(4000)).wait();
+    const rec = await newOracle.getProof(signers.alice.address, 4000);
+    const clear = await fhevm.publicDecryptEbool(rec.handle);
+    expect(clear).to.eq(true);
+  });
 });

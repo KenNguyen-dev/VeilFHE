@@ -132,9 +132,10 @@ describe("Payroll", function () {
     const aliceClear = await fhevm.userDecryptEuint(FhevmType.euint64, aliceBalance, cusdAddr, signers.alice);
     expect(aliceClear).to.eq(5000n);
 
+    // claim() clears accrued by writing bytes32(0) directly (HCU optimization),
+    // so the handle is uninitialized after a successful claim.
     const aliceAccrued = await payroll.accruedOf(signers.alice.address);
-    const accruedClear = await fhevm.userDecryptEuint(FhevmType.euint64, aliceAccrued, payrollAddr, signers.alice);
-    expect(accruedClear).to.eq(0n);
+    expect(aliceAccrued).to.eq(ethers.ZeroHash);
   });
 
   it("paused employee is skipped in runPayroll and cannot claim", async function () {

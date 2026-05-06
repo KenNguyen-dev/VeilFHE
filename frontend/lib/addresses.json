@@ -3,8 +3,9 @@
   "network": "sepolia",
   "contracts": {
     "CUSD": "0x9d9853F2f299f6D056bC7f15bC94BC213b514dfc",
-    "Payroll": "0xaC4d16678b0F1d1Fd665DdBF13A0D1671274f0eD",
-    "IncomeOracle": "0xEeCa983b621455663Bb3425fF5532D596332d42c"
+    "Payroll": "0xc891A1ade01432C7cDdf7a79994BF7AF6E9a2C6E",
+    "IncomeOracle": "0x6C3f390D9b04b7d95F4C499D7148DCc64E49ED35",
+    "LendingPool": "0x86F004A4C489AdF33cb4fd50e229573a26DdB9f9"
   },
   "auditor": "0x5a11836bbD119D7BCbdfFA4F69Bd93b2804Cda4D",
   "deployer": "0x5a11836bbD119D7BCbdfFA4F69Bd93b2804Cda4D"

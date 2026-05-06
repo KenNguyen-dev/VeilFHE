@@ -9,6 +9,7 @@ const NAV = [
   { href: "/employee", label: "Employee" },
   { href: "/auditor", label: "Auditor" },
   { href: "/verify", label: "Verify proof" },
+  { href: "/lender", label: "Lender" },
 ];
 
 export function SiteHeader() {

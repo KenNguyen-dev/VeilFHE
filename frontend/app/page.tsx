@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   XCircle,
   Sparkles,
+  Banknote,
+  Zap,
 } from "lucide-react";
 import { CONTRACTS, NETWORK } from "@/lib/contracts";
 import { shortAddr } from "@/lib/utils";
@@ -29,25 +31,27 @@ export default function Landing() {
             Live on {NETWORK} · Powered by Zama Protocol
           </span>
           <h1 className="font-display text-5xl font-semibold leading-[1.05] tracking-tight md:text-6xl">
-            Income proof,{" "}
+            Confidential income.{" "}
             <span className="bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
-              without the income.
-            </span>
+              Trustless lending.
+            </span>{" "}
+            One primitive.
           </h1>
           <p className="max-w-xl text-lg text-muted-foreground">
-            Confidential payroll already works on Ethereum. Proving your salary to a bank, landlord,
-            or lender does not — every existing FHE payroll system breaks the moment a third party
-            asks. VeilFHE closes the gap with one primitive:{" "}
-            <span className="font-mono text-foreground">proveIncomeAtLeast(threshold)</span>.
+            Other payroll projects stop at &ldquo;encrypted salaries.&rdquo; VeilFHE issues KMS-signed
+            income-threshold proofs from encrypted salaries — and lets any smart contract gate logic
+            on them via{" "}
+            <span className="font-mono text-foreground">FHE.checkSignatures</span>. Payroll is just one
+            issuer. Lending is the proof of impact.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button asChild size="lg">
-              <Link href="/employee">
-                Generate a proof <ArrowRight className="ml-2 h-4 w-4" />
+              <Link href="/lender">
+                Approve a confidential loan <ArrowRight className="ml-2 h-4 w-4" />
               </Link>
             </Button>
             <Button asChild size="lg" variant="outline">
-              <Link href="#verify">Or verify one</Link>
+              <Link href="/employee">Generate a proof</Link>
             </Button>
           </div>
         </div>
@@ -177,18 +181,56 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* Four roles */}
+      {/* How it composes */}
+      <section className="space-y-6">
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-primary">
+            <Zap className="h-4 w-4" /> How it composes
+          </div>
+          <h2 className="font-display text-3xl font-semibold tracking-tight">
+            Issue · Prove · Consume.
+          </h2>
+          <p className="max-w-3xl text-muted-foreground">
+            The income proof isn&apos;t a payroll feature — it&apos;s a primitive. Three contracts, three
+            jobs. Any one of them can be swapped (different issuer, different verifier) without changing the
+            others.
+          </p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <ComposeStep
+            num="1"
+            title="Issue"
+            contract="Payroll.sol"
+            description="Encrypted salaries. ACL-gated viewing keys. Employer + auditor + employee see cleartext under their respective keys."
+          />
+          <ComposeStep
+            num="2"
+            title="Prove"
+            contract="IncomeOracle.sol"
+            description="proveIncomeAtLeast(t) → publicly-decryptable ebool with a 24h replay-protection window."
+            highlight
+          />
+          <ComposeStep
+            num="3"
+            title="Consume"
+            contract="LendingPool.sol"
+            description="approveLoan() calls FHE.checkSignatures on-chain, then disburses confidential cUSD to the borrower. Trustless."
+          />
+        </div>
+      </section>
+
+      {/* Five roles */}
       <section className="space-y-8">
         <div className="space-y-2">
           <h2 className="font-display text-3xl font-semibold tracking-tight">
-            One contract. Four viewing keys.
+            One contract surface. Five viewing keys.
           </h2>
           <p className="max-w-2xl text-muted-foreground">
             Same encrypted state on-chain. Different parties get different cleartext, governed by ACL grants
             in Solidity — not by trust.
           </p>
         </div>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <RoleCard
             icon={<Briefcase className="h-5 w-5" />}
             title="Employer"
@@ -215,11 +257,19 @@ export default function Landing() {
           <RoleCard
             icon={<FileSignature className="h-5 w-5" />}
             title="Verifier"
-            tag="No wallet needed"
+            tag="No wallet"
             href="/verify"
             description="Anyone with a proof URL sees ✅/❌ and the KMS attribution — without ever seeing the salary."
             tone="accent"
-            badge="The contribution"
+          />
+          <RoleCard
+            icon={<Banknote className="h-5 w-5" />}
+            title="Lender"
+            tag="On-chain verifier"
+            href="/lender"
+            description="Confidential cUSD disbursed only after FHE.checkSignatures verifies the KMS quorum on-chain. Trustless."
+            tone="primary"
+            badge="The integration"
           />
         </div>
       </section>
@@ -229,17 +279,58 @@ export default function Landing() {
         <div className="mb-2 font-medium uppercase tracking-wider">Deployed contracts ({NETWORK})</div>
         <div className="grid gap-1 font-mono">
           <div>
-            CUSD &nbsp;&nbsp;&nbsp;
+            CUSD &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
             <span className="text-foreground">{shortAddr(CONTRACTS.CUSD, 10, 8)}</span>
           </div>
           <div>
-            Payroll &nbsp;<span className="text-foreground">{shortAddr(CONTRACTS.Payroll, 10, 8)}</span>
+            Payroll &nbsp;&nbsp;&nbsp;
+            <span className="text-foreground">{shortAddr(CONTRACTS.Payroll, 10, 8)}</span>
           </div>
           <div>
-            Oracle &nbsp;<span className="text-foreground">{shortAddr(CONTRACTS.IncomeOracle, 10, 8)}</span>
+            Oracle &nbsp;&nbsp;&nbsp;&nbsp;
+            <span className="text-foreground">{shortAddr(CONTRACTS.IncomeOracle, 10, 8)}</span>
+          </div>
+          <div>
+            LendingPool &nbsp;
+            <span className="text-foreground">{shortAddr(CONTRACTS.LendingPool, 10, 8)}</span>
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+function ComposeStep({
+  num,
+  title,
+  contract,
+  description,
+  highlight,
+}: {
+  num: string;
+  title: string;
+  contract: string;
+  description: string;
+  highlight?: boolean;
+}) {
+  return (
+    <div
+      className={`veil-card flex flex-col gap-3 p-5 ${
+        highlight ? "border-accent/40 bg-accent/[0.04]" : ""
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        <div
+          className={`flex h-7 w-7 items-center justify-center rounded-full font-mono text-xs ${
+            highlight ? "bg-accent/20 text-accent" : "bg-muted text-muted-foreground"
+          }`}
+        >
+          {num}
+        </div>
+        <div className="font-display text-lg font-semibold">{title}</div>
+      </div>
+      <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">{contract}</div>
+      <p className="text-sm text-muted-foreground">{description}</p>
     </div>
   );
 }

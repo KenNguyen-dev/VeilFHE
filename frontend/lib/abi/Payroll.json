@@ -71,7 +71,7 @@
   },
   {
     "inputs": [],
-    "name": "OracleAlreadySet",
+    "name": "OracleRequired",
     "type": "error"
   },
   {
